@@ -184,7 +184,9 @@ A filter only runs on mail that appears in one of its checked folders. This is w
 
 **Backups…** in the toolbar turns on automatic backups. Each backup is an email
 message, with your filters attached as JSON, in a folder named
-**Polimath Filters Backups** inside the account you choose:
+**Polimath Filters Backups** inside the account you choose. The status line under
+the account picker names that account, so it is always clear where a backup
+went:
 
 - **Local Folders** keeps backups on this computer.
 - A server-based account (IMAP, Exchange) also keeps them on the server, so they

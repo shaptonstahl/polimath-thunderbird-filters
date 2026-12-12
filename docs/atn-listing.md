@@ -21,6 +21,9 @@ Replaces Thunderbird's filter editor with one that supports regular expressions,
 <b>Where to find it</b>
 Polimath Filters has no toolbar button. Open its editor from <b>Tools → Add-ons and Themes</b> (Ctrl+Shift+A), then click the wrench icon (<b>Add-on Options</b>) on the Polimath Filters card. The editor opens in a new tab. Everything happens in that tab. Click <b>? Instructions</b> at any time for in-app help, and hover any <b>?</b> icon for help on that control.
 
+<b>Version 3.5.2 asks for a new permission (alarms)</b>
+Updates ask for one new permission, <b>alarms</b>. It is a local timer that wakes the add-on to check whether a backup is due: Thunderbird's ordinary timers pause while the computer sleeps, so without it a laptop that has been asleep could go a long time without a backup. The alarm needs no network access and does not collect anything.
+
 <b>Getting started</b>
 <ol>
 <li><b>Choose folders to watch.</b> Click <b>Monitored folders…</b> and check the folders whose new mail should be filtered (usually each account's Inbox). Watch only the folders you need; every monitored folder adds work on new mail.</li>
@@ -37,7 +40,7 @@ Polimath Filters has no toolbar button. Open its editor from <b>Tools → Add-on
 <li>Filters run top to bottom, and every matching filter applies. Drag the <b>⠿</b> handle to reorder.</li>
 <li>The switch next to each filter enables or disables it. <b>×</b> deletes it.</li>
 <li><b>▶</b> next to a filter runs just that filter on a folder you pick. <b>▶ Run all on folder…</b> runs every enabled filter. Both offer <b>Dry Run</b>, which lists the messages that would match without changing anything. Try a dry run before running a new filter for real.</li>
-<li><b>Backups…</b> turns on automatic backups, saved as messages in a "Polimath Filters Backups" folder in the account you choose: the newest of each day for 30 days, then the newest of each month. <b>Restore from mail…</b> brings any backup back, and after a reinstall the editor offers to restore the newest one.</li>
+<li><b>Backups…</b> turns on automatic backups, saved as messages in a "Polimath Filters Backups" folder in the account you choose: the newest of each day for 30 days, then the newest of each month. <b>Back up now</b> writes one straight away, and says so when your filters are unchanged since the last backup (and that backup is still in the folder). The status line names the account backups go to. <b>Restore from mail…</b> brings any backup back, and after a reinstall the editor offers to restore the newest one.</li>
 <li><b>Export…</b> and <b>Import…</b> save and load filters as JSON, for backup or to move them to another profile. Files from older versions are upgraded as they are imported, and anything that did not carry over (a missing move target, folder, or tag, an invalid regex) is listed under that filter.</li>
 <li><b>Removing the add-on deletes your filters.</b> To upgrade, install the new version over the old one instead of removing it first.</li>
 </ul>

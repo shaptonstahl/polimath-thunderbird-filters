@@ -1746,13 +1746,29 @@ async function requestBackgroundBackup(accountId) {
 }
 
 async function refreshBackupStatus() {
-  const { backupState = {} } = await messenger.storage.local.get("backupState");
+  const backupState = (await messenger.storage.local.get("backupState")).backupState || {};
+  const backupSettings = await getBackupSettings();
+  const status = document.getElementById("backup-status");
+  status.textContent = "";
   const parts = [];
-  parts.push(backupState.lastBackupAt
-    ? `Last backup: ${new Date(backupState.lastBackupAt).toLocaleString()}.`
-    : "No backup made yet.");
-  if (backupState.lastError) parts.push(`Last attempt failed: ${backupState.lastError}`);
-  document.getElementById("backup-status").textContent = parts.join(" ");
+  parts.push((backupState.lastBackupAt
+    ? ` Last backup: ${new Date(backupState.lastBackupAt).toLocaleString()};`
+    : " No backup made yet;"));
+  if (backupState.lastError) parts.push(` last attempt failed: ${backupState.lastError};`);
+  // The time alone does not say where the backup went. The account name is its
+  // own element, styled as a name, so it does not read as part of the sentence.
+  const shown = document.getElementById("backup-account")?.value || backupSettings.accountId;
+  const account = backupAccounts.find(a => a.id === shown);
+  const name = document.createElement("span");
+  name.id = "backup-account-name";
+  name.className = "backup-account-name";
+  name.textContent = account ? account.name : "";
+  const line = document.createElement("span");
+  line.textContent = `${parts.join("")} in`;
+  // The name goes on its own line below the sentence, styled as a name.
+  const nameLine = document.createElement("div");
+  nameLine.appendChild(name);
+  status.replaceChildren(line, nameLine);
 }
 
 async function openBackupModal() {

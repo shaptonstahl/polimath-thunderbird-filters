@@ -181,7 +181,9 @@ async function listOwnBackups(folderId) {
 
 /** The hash a backup message's header records for the content it carries. */
 function backupHeaderHash(text) {
-  const match = /^X-Polimath-Filters-Backup-Hash: (\S+)\r$/m.exec(text);
+  // Header names are case-insensitive and a mail store may rewrite their case,
+  // so the name is matched regardless of it; the value is taken exactly.
+  const match = /^x-polimath-filters-backup-hash: (\S+)\r$/im.exec(text);
   return match ? match[1] : null;
 }
 

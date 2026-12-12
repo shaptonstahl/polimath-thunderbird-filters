@@ -98,6 +98,32 @@ function backupBody(text) {
   return text.split("\r\nContent-Type: text/plain; charset=utf-8\r\n")[1].split("\r\n--")[0];
 }
 
+// ── backupHeaderHash ──────────────────────────────────────────────────────────
+
+describe('backupHeaderHash', () => {
+  const message = (header) => `From: x\r\nSubject: s\r\n${header}\r\nContent-Type: multipart/mixed\r\n\r\nbody\r\n`;
+
+  it('reads the fingerprint from the header', () => {
+    assert.equal(B.backupHeaderHash(message('X-Polimath-Filters-Backup-Hash: abc123')), 'abc123');
+  });
+
+  // RFC 822 header names are case-insensitive, and a mail store or server may
+  // rewrite their case; a case-sensitive read would then never confirm anything.
+  it('finds the header whatever case a mail store left it in', () => {
+    assert.equal(B.backupHeaderHash(message('x-polimath-filters-backup-hash: abc123')), 'abc123');
+    assert.equal(B.backupHeaderHash(message('X-POLIMATH-FILTERS-BACKUP-HASH: abc123')), 'abc123');
+  });
+
+  it('is null when there is no such header, and ignores a look-alike', () => {
+    assert.equal(B.backupHeaderHash(message('X-Polimath-Filters-Backup: 1')), null);
+    assert.equal(B.backupHeaderHash(message('X-Polimath-Filters-Backup-Hash-Extra: abc123')), null);
+  });
+
+  it('is null for a value split across a folded line', () => {
+    assert.equal(B.backupHeaderHash(message('X-Polimath-Filters-Backup-Hash:\r\n abc123')), null);
+  });
+});
+
 // ── backupRetention ───────────────────────────────────────────────────────────
 
 describe('backupRetention', () => {

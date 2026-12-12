@@ -16,6 +16,8 @@ open items for a future session.
   `options.js` were verified only by a manual checklist. Is a lightweight browser test harness
   worth it for future UI changes, or keep testing by hand? See the existing "no automated
   tests" to-do below.
+- **D2 wake-up alarm, untested for real:** no confirmed sleep/wake cycle yet. Expect a stale backup
+  to be written within a minute of Thunderbird waking; if an alarm toasts anything odd, investigate.
 - **Keep filter IDs on restore?** Every import or restore assigns new IDs
   (`doImportSelected`), so a filter can't be tracked across a restore. Keep the original
   ID when it doesn't conflict?
@@ -61,6 +63,12 @@ In priority order:
   the good backup. Rotation also only counts messages that read as valid backups.
 - Turning backups on or changing the account now backs up at once; the options page asks the
   background to retry (`runtime.sendMessage`). New `test/background.test.js`.
+- "Unchanged" is now confirmed against the chosen folder (newest backup: by id, by date, else
+  by its `X-Polimath-Filters-Backup-Hash` header); runs are serialized so a page request during
+  the debounced check writes one message, not two.
+- The status line names the backup account in its own styled element. ATN listing text explains
+  the new `alarms` permission. Released 3.5.2 (squash-style is now the preference for future
+  commits).
 
 ## Done 2026-11-20
 

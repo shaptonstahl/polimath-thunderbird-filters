@@ -28,7 +28,7 @@ function optionsSource() {
     + '\nfunction showBackupBanner() { return this.backupBannerShown; }';
 }
 
-function makeOptionsContext({ allFilters = [], monitoredFolderIds = [], accountId = 'acct1', store = {}, reply } = {}) {
+function makeOptionsContext({ allFilters = [], monitoredFolderIds = [], accountId = 'acct1', store = {}, reply, backupAccounts = false } = {}) {
   const calls = [];
   const sent = [];
   // Messages of the backup folder, so a second backup sees the first one (as
@@ -38,7 +38,9 @@ function makeOptionsContext({ allFilters = [], monitoredFolderIds = [], accountI
   const elements = {
     'backup-account': { value: accountId },
     'backup-enabled': { checked: true },
-    'backup-status': { textContent: '' },
+    'backup-status': { textContent: '', children: [], replaceChildren(...nodes) { this.children = nodes; } },
+    // The account name, in its own element beside the sentence.
+    'backup-account-name': { textContent: '', className: 'backup-account-name' },
     'modal-backup-overlay': { classList: { add() {}, remove() {} } },
   };
   const messenger = {
@@ -87,7 +89,7 @@ function makeOptionsContext({ allFilters = [], monitoredFolderIds = [], accountI
     },
     accounts: {
       get: async (id) => ({ id, rootFolder: { id: `${id}://`, accountId: id } }),
-      list: async () => [],
+      list: async () => [{ id: 'acct1', name: 'Personal', type: 'none' }, { id: 'acct2', name: 'Work mail', type: 'imap' }],
     },
     runtime: {
       getManifest: () => ({ version: '3.6.0' }),
@@ -98,11 +100,21 @@ function makeOptionsContext({ allFilters = [], monitoredFolderIds = [], accountI
       },
     },
   };
+  // openBackupModal sets backupAccounts from messenger.accounts.list; the
+  // status reads it, so a test that wants names asks for them loaded.
   const ctx = {
     messenger, console, File,
     allFilters, monitoredFolderIds, folderList: [],
+    backupAccounts: backupAccounts ? [{ id: 'acct1', name: 'Personal', type: 'none' }, { id: 'acct2', name: 'Work mail', type: 'imap' }] : [],
     calls, sent, store,
-    document: { getElementById: (id) => elements[id], querySelector: () => null },
+    document: {
+      getElementById: (id) => elements[id],
+      querySelector: () => null,
+      createElement: (tag) => {
+        const el = { tag, textContent: '', className: '', id: '', children: [], appendChild(child) { el.children.push(child); } };
+        return el;
+      },
+    },
     backupBannerShown: 0,
   };
   ctx.self = ctx;
@@ -115,7 +127,10 @@ function makeOptionsContext({ allFilters = [], monitoredFolderIds = [], accountI
   const backupFolder = () => {
     backupFolders.push({ id: 'acct1://Polimath Filters Backups', name: 'Polimath Filters Backups', accountId: 'acct1' });
   };
-  return { ctx, calls, sent, store, folderMessages, backupFolder, status: elements['backup-status'], elements };
+  return {
+    ctx, calls, sent, store, folderMessages, backupFolder,
+    status: elements['backup-status'], accountName: elements['backup-account-name'], elements,
+  };
 }
 
 // ── The background's account choice ─────────────────────────────────────────
@@ -241,6 +256,42 @@ describe('the background handles a backup request', () => {
 // ── Back up now ─────────────────────────────────────────────────────────────
 
 describe('Back up now', () => {
+  // The time alone doesn't say where backups go; the account name is shown in
+  // its own element so it can be styled as a name rather than as prose.
+  it('names the account the status refers to, in its own element', async () => {
+    const P = makeOptionsContext({
+      backupAccounts: true,
+      accountId: 'acct2',
+      reply: { ok: true, status: 'written' },
+      store: { backupSettings: { enabled: true, accountId: 'acct2' }, backupState: { lastBackupAt: Date.UTC(2026, 11, 12, 21, 0) } },
+    });
+    await P.ctx.backupNow();
+    // Read the element the status holds: showBackupBanner's initial call also
+    // refreshes the status, so the stub named object may be from that pass.
+    const nameEl = P.status.children[1].children[0];
+    assert.match(P.status.children[0].textContent, /^ +Last backup: .+; in$/);
+    assert.equal(nameEl.textContent, 'Work mail');
+    const sentence = P.status.children[0].textContent;
+    assert.doesNotMatch(sentence, /Work mail/, 'the name is not part of the sentence');
+    assert.match(sentence, /Last backup: .+; in$/);
+    assert.equal(P.status.children[1].children[0].textContent, 'Work mail', 'and sits on its own line, styled as a name');
+    assert.equal(P.status.children[1].children[0].className, 'backup-account-name');
+    assert.match(sentence, /; in$/);
+  });
+
+  it('shows the account name in its own element with its own class', async () => {
+    const P = makeOptionsContext({
+      backupAccounts: true,
+      accountId: 'acct2',
+      reply: { ok: true, status: 'written' },
+      store: { backupSettings: { enabled: true, accountId: 'acct2' }, backupState: {} },
+    });
+    await P.ctx.backupNow();
+    const nameEl = P.status.children[1].children[0];
+    assert.equal(nameEl.textContent, 'Work mail');
+    assert.equal(nameEl.className, 'backup-account-name');
+  });
+
   it('asks the background and then shows the current backup state', async () => {
     const P = makeOptionsContext({
       reply: { ok: true, status: 'written' },
@@ -249,7 +300,7 @@ describe('Back up now', () => {
     await P.ctx.backupNow();
     assert.equal(P.sent.length, 1);
     assert.equal(P.sent[0].type, 'polimath-filters/backup-now');
-    assert.match(P.status.textContent, /^Last backup: .+\.$/);
+    assert.match(P.status.children[0].textContent, /Last backup: .+; in$/);
   });
 
   it('says so when there is nothing new to back up, with the current status and state', async () => {

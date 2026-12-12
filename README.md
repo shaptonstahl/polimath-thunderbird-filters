@@ -198,6 +198,10 @@ each month, forever. Rotation only ever deletes the add-on's own backup
 messages, and follows the account's deletion setting, so a rotated backup
 usually goes to Trash first (on Gmail it does).
 
+The daily check also runs when Thunderbird wakes after the computer was asleep,
+and a failed attempt is never recorded as a backup: the next check tries again
+and **Backups…** shows what went wrong.
+
 **Restore from mail…** opens any folder and lists its messages: backups can be
 selected, and anything else is shown with the reason it can't be used. A
 restore goes through Import, so filters from older versions are upgraded and
@@ -410,7 +414,7 @@ manifest.json            Extension manifest (Manifest V2)
 confusables-data.js      Generated — Unicode TR39 confusable character mappings
 filter-engine.js         Pure evaluation and action logic; loaded in both contexts
 backup.js                Mail-folder backups: message building, rotation, restore reading
-background.js            New-mail event listener
+background.js            New-mail event listener; scheduled backups (timers, alarms, retries)
 options.html             Options page markup
 options.js               Options page: filter list, condition tree editor, run-now
 options.css              Styles
@@ -427,6 +431,7 @@ scripts/
 test/
   filter-engine.test.js  Node.js unit tests for filter-engine.js
   backup.test.js         Node.js unit tests for backup.js
+  background.test.js     Node.js unit tests for the backup scheduling in background.js
 docs/
   architecture.md        Runtime architecture + new-mail main loop
   data-model.md          Storage model and move-graph cycle detection

@@ -12,16 +12,19 @@ const path = require('node:path');
 // load into one VM context with a mock `messenger`. `folder` holds the messages
 // of one mock mail folder; imports append to it, deletes remove from it.
 
-function makeBackupContext({ folderMessages = [], attachments = {}, accounts = [], existingFolders = [], storage = {} } = {}) {
+function makeBackupContext({ folderMessages = [], attachments = {}, accounts = [], existingFolders = [], storage = {}, importError = null } = {}) {
   const calls = [];
   const folder = folderMessages.slice();
   const store = { ...storage };
+  // Like the real storage: undefined means the key is absent, never null.
+  const copy = value => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
   let nextId = 1000;
   const messenger = {
     messages: {
       list: async () => ({ messages: folder.slice(), id: null }),
       continueList: async () => ({ messages: [], id: null }),
       import: async (file, folderId, props) => {
+        if (importError) throw importError;
         const raw = await file.text();
         calls.push({ type: 'import', folderId, props, raw, name: file.name, mime: file.type });
         const id = nextId++;
@@ -57,8 +60,10 @@ function makeBackupContext({ folderMessages = [], attachments = {}, accounts = [
     },
     storage: {
       local: {
-        get: async (key) => (typeof key === 'string' ? { [key]: store[key] } : { ...store }),
-        set: async (obj) => { Object.assign(store, obj); },
+        // Copies out and in, like the real API, so the code under test cannot
+        // mutate stored state behind the storage's back.
+        get: async (key) => (typeof key === 'string' ? { [key]: copy(store[key]) } : copy(store)),
+        set: async (obj) => { Object.assign(store, copy(obj)); },
       },
     },
   };
@@ -80,6 +85,10 @@ const envelopeText = (over = {}) => JSON.stringify({
   filters: [{ id: 'f1', name: 'F', enabled: true, condition: { type: 'and', children: [] }, actions: [], ending: { type: 'continue' } }],
   ...over,
 });
+
+function backupBody(text) {
+  return text.split("\r\nContent-Type: text/plain; charset=utf-8\r\n")[1].split("\r\n--")[0];
+}
 
 // ── backupRetention ───────────────────────────────────────────────────────────
 
@@ -153,6 +162,12 @@ describe('buildBackupMessage', () => {
     const other = B.buildBackupMessage(envelope, new Date(date.getTime() + 1000), 'abc123');
     const id = s => /^Message-ID: (.+)\r$/m.exec(s)[1];
     assert.notEqual(id(raw), id(other));
+  });
+
+  it('still says how to restore what is attached', () => {
+    const body = backupBody(raw);
+    assert.match(body, /To restore: open the Polimath Filters settings, choose Backups/);
+    assert.match(body, /Restore from mail/);
   });
 
   it('uses CRLF line endings and base64 lines of at most 76 characters', () => {
@@ -297,23 +312,85 @@ describe('runBackup', () => {
   it('rotates only its own backups, never other messages in the folder', async () => {
     const now = new Date(2026, 10, 20, 12).getTime();
     const own = 'Polimath Filters <backups@polimath-filters.invalid>';
+    const json = { partName: '1.2', name: 'b.json', contentType: 'application/json' };
     const ctx = makeBackupContext({
       accounts,
       existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }],
       folderMessages: [
-        { id: 1, date: new Date(now - 3 * DAY + 1000), author: own },
-        { id: 2, date: new Date(now - 3 * DAY + 2000), author: own },
-        { id: 3, date: new Date(now - 3 * DAY + 3000), author: 'someone@example.com' },
+        { id: 1, date: new Date(now - 3 * DAY + 1000), author: own, subject: 'older backup' },
+        { id: 2, date: new Date(now - 3 * DAY + 2000), author: own, subject: 'newer backup' },
+        { id: 3, date: new Date(now - 3 * DAY + 3000), author: 'someone@example.com', subject: 'Lunch?' },
       ],
+      attachments: { 1: [{ ...json, text: envelopeText() }], 2: [{ ...json, text: envelopeText() }] },
+    });
+    const r = await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0', now });
+    const del = ctx.calls.find(c => c.type === 'delete');
+    assert.deepEqual(del.ids, [1]);
+    assert.equal(r.removed, 1);
+  });
+
+  it('never deletes a message it cannot read as a backup, so an unindexed backup is kept', async () => {
+    const now = new Date(2026, 10, 20, 12).getTime();
+    const own = 'Polimath Filters <backups@polimath-filters.invalid>';
+    const json = { partName: '1.2', name: 'b.json', contentType: 'application/json' };
+    const ctx = makeBackupContext({
+      accounts,
+      existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }],
+      folderMessages: [
+        { id: 1, date: new Date(now - 1 * DAY), author: own, subject: 'not yet readable' },
+        { id: 2, date: new Date(now - 1 * DAY + 1000), author: own, subject: 'readable' },
+        { id: 3, date: new Date(now - 1 * DAY + 2000), author: own, subject: 'readable' },
+      ],
+      attachments: { 2: [{ ...json, text: envelopeText() }], 3: [{ ...json, text: envelopeText() }] },
     });
     await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0', now });
     const del = ctx.calls.find(c => c.type === 'delete');
-    assert.deepEqual(del.ids, [1]);
+    assert.deepEqual(del.ids, [2]);
   });
 
   it('fails clearly when the chosen account is gone', async () => {
     const ctx = makeBackupContext({ accounts: [] });
     await assert.rejects(ctx.runBackup(filters, [], { accountId: 'gone', extensionVersion: '3.4.0' }), /account/i);
+  });
+
+  it('keeps the last-good state when the first backup fails, so the next attempt retries', async () => {
+    const ctx = makeBackupContext({
+      accounts,
+      existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }],
+      storage: { backupState: { lastHash: 'previous', lastBackupAt: 12345, lastError: null } },
+      importError: new Error('server offline'),
+    });
+    await assert.rejects(ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' }));
+    assert.equal(ctx.store.backupState.lastHash, 'previous');
+    assert.equal(ctx.store.backupState.lastBackupAt, 12345);
+  });
+
+  it('retries after a first backup that failed before any state existed', async () => {
+    const offline = makeBackupContext({ accounts, importError: new Error('server offline') });
+    await assert.rejects(offline.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' }));
+    const ctx = makeBackupContext({
+      accounts,
+      existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }],
+    });
+    assert.equal((await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' })).status, 'written');
+  });
+
+  it('leaves the last backup date alone, so a failed attempt still leaves a stale backup due', async () => {
+    const ctx = makeBackupContext({
+      accounts,
+      existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }],
+      storage: { backupState: { lastHash: 'previous', lastBackupAt: 12345 } },
+      importError: new Error('server offline'),
+    });
+    await assert.rejects(ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0', now: 9e12 }));
+    assert.equal(ctx.store.backupState.lastBackupAt, 12345);
+  });
+
+  it('records the error where the Backups dialog can show it, but keeps a previous one', async () => {
+    const ctx = makeBackupContext({ accounts: [], storage: { backupState: { lastHash: 'previous', lastBackupAt: 12345 } } });
+    await assert.rejects(ctx.runBackup(filters, [], { accountId: 'gone', extensionVersion: '3.4.0' }));
+    assert.match(ctx.store.backupState.lastError, /account/i);
+    assert.equal(ctx.store.backupState.lastHash, 'previous');
   });
 });
 

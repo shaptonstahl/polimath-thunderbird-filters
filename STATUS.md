@@ -22,8 +22,11 @@ open items for a future session.
 - **Where does the uninstall page open?** `runtime.setUninstallURL` (3.5.0) is untested in
   Thunderbird: a Thunderbird tab or the system browser? Testing needs a removal, so only on
   a throwaway profile.
-- **Backup cadence.** Backups check staleness at startup and hourly (24 h threshold) plus 3 min
-  after edits. If Thunderbird is rarely open, a day can pass without a backup. Is that right?
+- **Backup cadence.** Backups check staleness at startup, hourly, and on a repeating alarm that
+  fires when Thunderbird wakes after sleep (24 h threshold), plus 3 min after edits. If
+  Thunderbird is closed for long stretches, a day can pass without a backup. Is that right?
+  *(2026-12-12: the wake-up alarm and retry-on-failure fixes landed; the "a day can pass" question
+  stands.)*
 - **`contains-word` operator?** Word-boundary matching currently needs a regex
   (`\bw-?2s?\b`). A dedicated operator would make the common case easy.
 - **"Recruiter offering W2" filter (Stephen's own):** still substring `contains` with a
@@ -47,6 +50,17 @@ In priority order:
 2. Friendlier error messages when a "matches regex" condition has an invalid pattern
    (v3.1.3 added syntax validation, but the 🚨 tooltip / save alert currently show the raw
    JavaScript `RegExp` error text).
+
+## Done 2026-12-12
+
+- Fixed backups that ran manually but not automatically: the scheduling is timer-based, and
+  timers pause while the machine sleeps, so a stale backup could wait indefinitely; the hourly
+  check now also runs on a repeating `alarms` alarm (new `alarms` permission).
+- A failed backup no longer records its content as the latest backup (it wrote `lastHash` before
+  the mail-store calls), which stopped every later attempt as "unchanged" and let rotation delete
+  the good backup. Rotation also only counts messages that read as valid backups.
+- Turning backups on or changing the account now backs up at once; the options page asks the
+  background to retry (`runtime.sendMessage`). New `test/background.test.js`.
 
 ## Done 2026-11-20
 

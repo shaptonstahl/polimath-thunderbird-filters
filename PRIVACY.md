@@ -63,8 +63,9 @@ Backups" folder or the files yourself if you no longer want them.
 
 The extension asks only for what filtering requires: reading, moving,
 deleting, and updating messages; listing accounts and folders; reading address
-books; local storage; and, for backups, creating a folder and adding messages
-to it. Every permission is used for filtering or for the backups you turn on.
+books; local storage; and, for backups, creating a folder, adding messages to
+it, and a local alarm that wakes the extension to check whether a backup is due.
+Every permission is used for filtering or for the backups you turn on.
 
 ## Changes
 

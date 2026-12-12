@@ -29,6 +29,7 @@
     "accountsRead",
     "addressBooks",
     "storage",
+    "alarms",
     "messagesImport",
     "accountsFolders"
   ],

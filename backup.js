@@ -219,25 +219,46 @@ async function runBackup(filters, monitoredFolders, { accountId, extensionVersio
   const hash = filtersHash({ filters, monitoredFolders });
   if (!force && backupState.lastHash === hash) return { status: "unchanged" };
 
-  const folder = await ensureBackupFolder(accountId);
-  const date = new Date(now);
-  const envelope = {
-    exportedBy: "Polimath Filters",
-    extensionVersion,
-    schemaVersion: CURRENT_SCHEMA,
-    exportedAt: date.toISOString(),
-    platform: "backup",
-    filterCount: filters.length,
-    monitoredFolders,
-    filters,
-  };
-  const raw = buildBackupMessage(envelope, date, hash);
-  const file = new File([raw], `polimath-filters-backup-${localDateStamp(date)}.eml`, { type: "message/rfc822" });
-  await messenger.messages.import(file, folder.id, { read: true });
+  try {
+    // Everything from here on can fail — the account is gone, the mail server is
+    // offline, the folder cannot be created — and a backup that stops half way
+    // must not count as the latest one: that would stop every later attempt
+    // ("unchanged") and rotate out the newest good backup on top of it.
+    const folder = await ensureBackupFolder(accountId);
+    const date = new Date(now);
+    const envelope = {
+      exportedBy: "Polimath Filters",
+      extensionVersion,
+      schemaVersion: CURRENT_SCHEMA,
+      exportedAt: date.toISOString(),
+      platform: "backup",
+      filterCount: filters.length,
+      monitoredFolders,
+      filters,
+    };
+    const raw = buildBackupMessage(envelope, date, hash);
+    const file = new File([raw], `polimath-filters-backup-${localDateStamp(date)}.eml`, { type: "message/rfc822" });
+    await messenger.messages.import(file, folder.id, { read: true });
 
-  const { remove } = backupRetention(await listOwnBackups(folder.id), now);
-  if (remove.length) await messenger.messages.delete(remove);
+    // Before rotating: retention runs over every backup in the folder, so a
+    // message that does not read as a valid backup (still being indexed, text
+    // not downloaded on IMAP) has no date to rotate by and would be deleted.
+    const backups = [];
+    for (const row of await classifyFolderMessages(folder.id)) {
+      if (row.ok) backups.push({ id: row.id, date: row.date });
+    }
+    const { remove } = backupRetention(backups, now);
+    if (remove.length) await messenger.messages.delete(remove);
 
-  await messenger.storage.local.set({ backupState: { lastHash: hash, lastBackupAt: now, lastError: null } });
-  return { status: "written", folderId: folder.id, removed: remove.length };
+    await messenger.storage.local.set({ backupState: { lastHash: hash, lastBackupAt: now, lastError: null } });
+    return { status: "written", folderId: folder.id, removed: remove.length };
+  } catch (err) {
+    const message = String((err && err.message) || err);
+    try {
+      await messenger.storage.local.set({ backupState: { ...backupState, lastError: message, lastErrorAt: Date.now() } });
+    } catch {
+      // The cause is what matters; a state write failing alongside it changes nothing.
+    }
+    throw err;
+  }
 }

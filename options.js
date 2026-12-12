@@ -1729,6 +1729,18 @@ function updateServerNote() {
   document.getElementById("backup-server-note").classList.toggle("hidden", !SERVER_ACCOUNT_TYPES.has(account?.type));
 }
 
+// Ask the background to back up now, e.g. right after backups are turned on or a
+// failure is being retried. Resolves true when a background answered; false when
+// there is none to ask (or no messaging in this context).
+async function requestBackgroundBackup() {
+  if (typeof messenger.runtime.sendMessage !== "function") return false;
+  try {
+    return (await messenger.runtime.sendMessage({ type: "polimath-filters/backup-now" })) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 async function refreshBackupStatus() {
   const { backupState = {} } = await messenger.storage.local.get("backupState");
   const parts = [];
@@ -1761,7 +1773,12 @@ async function openBackupModal() {
 async function saveBackupModal() {
   const enabled = document.getElementById("backup-enabled").checked;
   const accountId = document.getElementById("backup-account").value;
+  const before = await getBackupSettings();
   await setBackupSettings({ enabled, accountId, promptDismissed: true });
+  // Saving alone wakes the background to back up; asking as well makes that
+  // immediate even when the hourly check runs later. Asking first would race a
+  // save the background has not seen yet, so it goes after.
+  if (enabled && (!before.enabled || before.accountId !== accountId)) requestBackgroundBackup();
   document.getElementById("modal-backup-overlay").classList.add("hidden");
   showBackupBanner();
 }
@@ -1770,6 +1787,16 @@ async function backupNow() {
   const accountId = document.getElementById("backup-account").value;
   const status = document.getElementById("backup-status");
   status.textContent = "Backing up…";
+  // The background is the scheduler, so it gets the same request and writes
+  // through its own path (which also records why it failed). This page only
+  // writes itself when no background answers, so the button still works with
+  // the background asleep.
+  const background = await requestBackgroundBackup();
+  if (background) {
+    await setBackupSettings({ enabled: true, accountId, promptDismissed: true });
+    await refreshBackupStatus();
+    return;
+  }
   try {
     const result = await runBackup(allFilters, monitoredFolderIds, {
       accountId,

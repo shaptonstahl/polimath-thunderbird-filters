@@ -35,7 +35,14 @@ messenger.storage.onChanged.addListener((changes, area) => {
   if (changes.filters) cachedFilters = changes.filters.newValue || [];
   if (changes.monitoredFolders) cachedMonitoredFolders = changes.monitoredFolders.newValue || [];
   if (changes.filters || changes.monitoredFolders) scheduleBackup();
-  if (changes.backupSettings?.newValue?.enabled && !changes.backupSettings.oldValue?.enabled) scheduleBackup(0);
+  if (changes.backupSettings) {
+    const before = changes.backupSettings.oldValue || {};
+    const after = changes.backupSettings.newValue || {};
+    // Turning backups on backs up now; a different account is debounced so the
+    // old account is not backed up again for nothing.
+    if (after.enabled && !before.enabled) scheduleBackup(0);
+    else if (after.enabled && after.accountId !== before.accountId) scheduleBackup();
+  }
 });
 
 messenger.messages.onNewMailReceived.addListener(async (folder, messageList) => {
@@ -82,7 +89,8 @@ messenger.messages.onNewMailReceived.addListener(async (folder, messageList) => 
 
 const BACKUP_DEBOUNCE_MS = 3 * 60 * 1000;
 const BACKUP_STALE_MS = 24 * 60 * 60 * 1000;
-const BACKUP_CHECK_MS = 60 * 60 * 1000;
+const BACKUP_CHECK_MIN = 60;
+const BACKUP_ALARM = "polimath-filters-backup-check";
 let backupTimer = null;
 
 function scheduleBackup(delay = BACKUP_DEBOUNCE_MS) {
@@ -104,10 +112,51 @@ async function backupIfEnabled({ onlyIfStale = false } = {}) {
       extensionVersion: messenger.runtime.getManifest().version,
     });
   } catch (err) {
+    // runBackup records the error beside the last good backup; swallowing it
+    // here is what keeps a failure from surfacing as an unhandled rejection.
     console.error("Polimath Filters: backup failed", err);
-    await messenger.storage.local.set({ backupState: { ...state, lastError: String(err?.message || err), lastErrorAt: Date.now() } });
   }
 }
+
+/**
+ * The hourly staleness check. Timers do not advance while the machine sleeps, so
+ * after a laptop lid closes this can run long past due. An alarm wakes the
+ * extension and fires the check then (see the alarm listener below); this also
+ * re-arms the alarm at every startup and with each new version.
+ */
+function startBackupChecks() {
+  setInterval(() => backupIfEnabled({ onlyIfStale: true }), BACKUP_CHECK_MIN * 60 * 1000);
+  try {
+    messenger.alarms.create(BACKUP_ALARM, { delayInMinutes: BACKUP_CHECK_MIN, periodInMinutes: BACKUP_CHECK_MIN });
+  } catch (err) {
+    console.error("Polimath Filters: could not schedule the backup check", err);
+  }
+}
+
+try {
+  messenger.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name !== BACKUP_ALARM) return;
+    startBackupChecks();
+    backupIfEnabled({ onlyIfStale: true });
+  });
+  messenger.runtime.onStartup.addListener(startBackupChecks);
+} catch (err) {
+  console.error("Polimath Filters: backup alarms unavailable", err);
+}
+
+// The options page may ask for a backup right away (after saving the settings,
+// or to try again after a failure). The answer is the reply to "was this a
+// quiet no?" rather than a guarantee: a backup that could not be written is
+// logged and recorded in backupState.lastError, which is what the page shows.
+messenger.runtime.onMessage.addListener(message => {
+  if (message?.type === "polimath-filters/backup-now") {
+    return backupIfEnabled().then(() => true, () => false);
+  }
+  if (message?.type === "polimath-filters/ping") {
+    return Promise.resolve(true);
+  }
+  return undefined;
+});
 
 function versionBefore(version, target) {
   const a = String(version || "0").split(".").map(Number);
@@ -130,5 +179,8 @@ messenger.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
 // what can still be recovered. No query string, so nothing is tracked.
 messenger.runtime.setUninstallURL("https://github.com/shaptonstahl/polimath-thunderbird-filters#restoring-after-removal");
 
-loadState().then(() => backupIfEnabled({ onlyIfStale: true }));
-setInterval(() => backupIfEnabled({ onlyIfStale: true }), BACKUP_CHECK_MS);
+loadState()
+  .catch(err => console.error("Polimath Filters: loading state failed", err))
+  .then(() => backupIfEnabled({ onlyIfStale: true }));
+startBackupChecks();
+

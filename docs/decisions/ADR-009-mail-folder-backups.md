@@ -19,8 +19,13 @@ write and read: `messages.import` places a file as a message in any folder, loca
   in a folder named `Polimath Filters Backups` under an account the user chooses.
 - Debounced after edits, plus a startup check when the newest backup is over 24 h old; unchanged
   content (hash) is skipped.
+- The same staleness check runs hourly and on a repeating `alarms` alarm, which fires when
+  Thunderbird wakes after sleep (timers do not advance while asleep). The options page can ask
+  the background to back up at once.
+- A failed attempt records only the error: `lastHash`/`lastBackupAt` keep the last good backup,
+  so the next check retries instead of skipping it as unchanged.
 - Rotation: newest per day for 30 days, then newest per month forever. Only header-marked messages
-  in the backup folder are ever deleted.
+  in the backup folder that read as valid backups are ever deleted.
 - Restore: automatic offer when storage is empty and the well-known folder exists; manual restore
   from any folder, rejecting non-backup messages with a stated reason. Restore uses the ADR-008
   import pipeline.
@@ -36,7 +41,8 @@ write and read: `messages.import` places a file as a message in any folder, loca
 
 - With an IMAP account, backups survive uninstall, profile loss and machine changes; filter contents
   live on that mail server (shown to the user when choosing).
-- New permissions `messagesImport` and `accountsFolders`; existing users see a prompt on update.
+- New permissions `messagesImport`, `accountsFolders`, `alarms`; existing users see a prompt on
+  update.
 - Backups also carry `monitoredFolders`: a fresh install monitors only Inboxes, so restored filters
   scoped to other folders would otherwise never run.
 - Rotation deletes through the account's own deletion setting, not permanently, so a rotated backup is

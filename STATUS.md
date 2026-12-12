@@ -54,6 +54,24 @@ In priority order:
    (v3.1.3 added syntax validation, but the 🚨 tooltip / save alert currently show the raw
    JavaScript `RegExp` error text).
 
+## Deferred follow-ups (2026-12-12, not started)
+
+Left open at the end of the backup session; each is small and optional.
+
+- **`openBackupModal` has no automated tests.** The dialog's status line and account name are
+  covered at function level (`test/backup-options.test.js`), but loading the account list and the
+  server note are verified only by hand.
+- **No backup-dialog state in the screenshot harness.** If the Backups dialog is ever added to the
+  ATN screenshots, `scripts/screenshot-harness/` needs a state for it.
+- **"Back up now" is silent when backups are off.** The background answers `ok` with no note; an
+  explicit "backups are turned off" message would be clearer.
+- **Action journal idea (never designed).** A per-backup record of what happened could make future
+  debugging faster than reading the profile by hand. See
+  `docs/investigations/2026-12-12-backup-scheduling.md` for how debugging is done today.
+- **Duplicate same-day backups accumulate.** Stephen's choice: leave them and watch whether other
+  clutter builds up; no cleanup is scheduled.
+
+
 ## Done 2026-12-12
 
 - Fixed backups that ran manually but not automatically: the scheduling is timer-based, and

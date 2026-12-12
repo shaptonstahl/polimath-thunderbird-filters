@@ -16,19 +16,20 @@ open items for a future session.
   `options.js` were verified only by a manual checklist. Is a lightweight browser test harness
   worth it for future UI changes, or keep testing by hand? See the existing "no automated
   tests" to-do below.
-- **D2 wake-up alarm, untested for real:** no confirmed sleep/wake cycle yet. Expect a stale backup
+- **Wake-up alarm, untested for real:** no confirmed sleep/wake cycle yet. Expect a stale backup
   to be written within a minute of Thunderbird waking; if an alarm toasts anything odd, investigate.
+  The whole investigation, including how to read the profile's storage and backup mbox, is written
+  up in `docs/investigations/2026-12-12-backup-scheduling.md`.
 - **Keep filter IDs on restore?** Every import or restore assigns new IDs
   (`doImportSelected`), so a filter can't be tracked across a restore. Keep the original
   ID when it doesn't conflict?
 - **Where does the uninstall page open?** `runtime.setUninstallURL` (3.5.0) is untested in
   Thunderbird: a Thunderbird tab or the system browser? Testing needs a removal, so only on
   a throwaway profile.
-- **Backup cadence.** Backups check staleness at startup, hourly, and on a repeating alarm that
-  fires when Thunderbird wakes after sleep (24 h threshold), plus 3 min after edits. If
-  Thunderbird is closed for long stretches, a day can pass without a backup. Is that right?
-  *(2026-12-12: the wake-up alarm and retry-on-failure fixes landed; the "a day can pass" question
-  stands.)*
+- **Backup cadence — settled.** Backups check staleness at startup, hourly, and on a repeating
+  alarm that fires when Thunderbird wakes after sleep (24 h threshold), plus 3 min after edits.
+  Stephen's answer (2026-12-12): a day without Thunderbird open is acceptable — if it never
+  opened, there was probably nothing to back up.
 - **`contains-word` operator?** Word-boundary matching currently needs a regex
   (`\bw-?2s?\b`). A dedicated operator would make the common case easy.
 - **"Recruiter offering W2" filter (Stephen's own):** still substring `contains` with a
@@ -67,8 +68,8 @@ In priority order:
   by its `X-Polimath-Filters-Backup-Hash` header); runs are serialized so a page request during
   the debounced check writes one message, not two.
 - The status line names the backup account in its own styled element. ATN listing text explains
-  the new `alarms` permission. Released 3.5.2 (squash-style is now the preference for future
-  commits).
+  the new `alarms` permission. The fingerprint header is read case-insensitively. Released 3.5.2
+  and 3.5.3. Squash-style commits are now the convention (recorded in `CLAUDE.md`).
 
 ## Done 2026-11-20
 

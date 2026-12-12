@@ -200,6 +200,11 @@ each month, forever. Rotation only ever deletes the add-on's own backup
 messages, and follows the account's deletion setting, so a rotated backup
 usually goes to Trash first (on Gmail it does).
 
+Each backup is also marked with its content's fingerprint, in an
+`X-Polimath-Filters-Backup-Hash` header, so **Back up now** can tell whether the
+backup of your current filters is still there: if you deleted the last backup,
+the next one is written rather than skipped.
+
 The daily check also runs when Thunderbird wakes after the computer was asleep,
 and a failed attempt is never recorded as a backup: the next check tries again
 and **Backups…** shows what went wrong. **Back up now** writes a backup only

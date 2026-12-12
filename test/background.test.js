@@ -232,18 +232,28 @@ describe('the options page can ask the background to try again', () => {
     assert.equal(imports(B), 1);
   });
 
-  it('answers true when the backup was made and only records a failure otherwise', async () => {
-    const ok = makeBackgroundContext({ store: fresh(), accounts, folders: [backupFolder] });
-    await ok.flush(); ok.settled();
-    assert.equal(await ok.ask({ type: 'polimath-filters/backup-now' }), true);
-    assert.equal(imports(ok), 1);
+  it('answers ok when the backup was made', async () => {
+    const B = makeBackgroundContext({ store: fresh(), accounts, folders: [backupFolder] });
+    await B.flush(); B.settled();
+    assert.equal((await B.ask({ type: 'polimath-filters/backup-now' }))?.ok, true);
+    assert.equal(imports(B), 1);
+  });
 
-    // Backups off: nothing is attempted, so the reply is "nothing failed".
-    const off = makeBackgroundContext({ store: { ...fresh(), backupSettings: { enabled: false }, importError: 'offline' }, accounts, folders: [backupFolder] });
-    await off.flush(); off.settled();
-    assert.equal(await off.ask({ type: 'polimath-filters/backup-now' }), true);
-    assert.equal(imports(off), 0);
-    assert.equal(off.store.backupState.lastError, undefined);
+  it('answers not ok, with the reason, when the backup could not be written', async () => {
+    const B = makeBackgroundContext({ store: { ...fresh(), importError: 'The mail server did not respond' }, accounts, folders: [backupFolder] });
+    await B.flush(); B.settled();
+    const reply = await B.ask({ type: 'polimath-filters/backup-now' });
+    assert.equal(reply.ok, false);
+    assert.match(reply.error.message, /did not respond/);
+    assert.match(B.store.backupState.lastError, /did not respond/, 'and it is recorded for the status line');
+  });
+
+  it('answers ok when backups are off, since nothing was attempted', async () => {
+    const B = makeBackgroundContext({ store: { ...fresh(), backupSettings: { enabled: false }, importError: 'offline' }, accounts, folders: [backupFolder] });
+    await B.flush(); B.settled();
+    assert.equal((await B.ask({ type: 'polimath-filters/backup-now' }))?.ok, true);
+    assert.equal(imports(B), 0);
+    assert.equal(B.store.backupState.lastError, undefined);
   });
 
   it('ignores messages it does not know', async () => {

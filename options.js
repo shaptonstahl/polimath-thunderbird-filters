@@ -1730,14 +1730,18 @@ function updateServerNote() {
 }
 
 // Ask the background to back up now, e.g. right after backups are turned on or a
-// failure is being retried. Resolves true when a background answered; false when
-// there is none to ask (or no messaging in this context).
-async function requestBackgroundBackup() {
-  if (typeof messenger.runtime.sendMessage !== "function") return false;
+// failure is being retried. Resolves { replied, ok, status } when a background
+// answered (ok false when its backup failed; status "unchanged" when there was
+// nothing new to write); replied false when there is none to ask (or no
+// messaging in this context).
+async function requestBackgroundBackup(accountId) {
+  if (typeof messenger.runtime.sendMessage !== "function") return { replied: false, ok: false, status: null };
   try {
-    return (await messenger.runtime.sendMessage({ type: "polimath-filters/backup-now" })) !== undefined;
+    const reply = await messenger.runtime.sendMessage({ type: "polimath-filters/backup-now", accountId });
+    if (reply === undefined) return { replied: false, ok: false, status: null };
+    return { replied: true, ok: reply?.ok !== false, status: reply?.status ?? null };
   } catch {
-    return false;
+    return { replied: false, ok: false, status: null };
   }
 }
 
@@ -1775,10 +1779,11 @@ async function saveBackupModal() {
   const accountId = document.getElementById("backup-account").value;
   const before = await getBackupSettings();
   await setBackupSettings({ enabled, accountId, promptDismissed: true });
-  // Saving alone wakes the background to back up; asking as well makes that
-  // immediate even when the hourly check runs later. Asking first would race a
-  // save the background has not seen yet, so it goes after.
-  if (enabled && (!before.enabled || before.accountId !== accountId)) requestBackgroundBackup();
+  // The change listener schedules the backup as soon as the option is saved,
+  // without waiting for the next hourly check; asking as well makes it
+  // immediate. The request names the account, so it stands even if the
+  // background reads storage a moment before the save lands.
+  if (enabled && (!before.enabled || before.accountId !== accountId)) requestBackgroundBackup(accountId);
   document.getElementById("modal-backup-overlay").classList.add("hidden");
   showBackupBanner();
 }
@@ -1790,24 +1795,37 @@ async function backupNow() {
   // The background is the scheduler, so it gets the same request and writes
   // through its own path (which also records why it failed). This page only
   // writes itself when no background answers, so the button still works with
-  // the background asleep.
-  const background = await requestBackgroundBackup();
-  if (background) {
-    await setBackupSettings({ enabled: true, accountId, promptDismissed: true });
+  // the background asleep. Either way the dialog's account is the one used,
+  // even if it was never saved.
+  const background = await requestBackgroundBackup(accountId);
+  if (background.replied) {
+    // The dialog's account is now the backup account, so the banner and the
+    // status line agree with where the backup just went.
+    await setBackupSettings({ accountId, enabled: true, promptDismissed: true });
     await refreshBackupStatus();
+    if (!background.ok) status.textContent = `Backup failed. ${status.textContent}`;
+    else if (background.status === "unchanged") status.textContent = unchangedNote();
     return;
   }
   try {
     const result = await runBackup(allFilters, monitoredFolderIds, {
       accountId,
       extensionVersion: messenger.runtime.getManifest().version,
-      force: true,
     });
     await refreshBackupStatus();
-    if (result.removed) status.textContent += ` ${result.removed} older backup${result.removed === 1 ? "" : "s"} rotated out.`;
+    if (result.status === "unchanged") status.textContent = unchangedNote();
+    else if (result.removed) status.textContent += ` ${result.removed} older backup${result.removed === 1 ? "" : "s"} rotated out.`;
   } catch (err) {
     status.textContent = `Backup failed: ${err.message || err}`;
   }
+}
+
+// The button never writes a copy that repeats the last backup, so say so rather
+// than leaving the old time looking as if the click did nothing. "Unchanged" is
+// only reported after the backup folder was checked, so the copy it stands for
+// is really there.
+function unchangedNote() {
+  return "Nothing to back up: your filters are unchanged since the last backup, and that backup is still in the folder.";
 }
 
 async function openRestoreModal(folderId = null) {

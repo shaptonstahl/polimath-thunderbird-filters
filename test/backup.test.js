@@ -38,7 +38,10 @@ function makeBackupContext({ folderMessages = [], attachments = {}, accounts = [
           if (i >= 0) folder.splice(i, 1);
         }
       },
-      listAttachments: async (id) => (attachments[id] || []).map(({ text, ...meta }) => meta),
+      listAttachments: async (id) => {
+        calls.push({ type: 'listAttachments', id });
+        return (attachments[id] || []).map(({ text, ...meta }) => meta);
+      },
       getAttachmentFile: async (id, partName) => {
         const att = (attachments[id] || []).find(a => a.partName === partName);
         if (!att || att.text === undefined) throw new Error('unreadable');
@@ -62,7 +65,12 @@ function makeBackupContext({ folderMessages = [], attachments = {}, accounts = [
       local: {
         // Copies out and in, like the real API, so the code under test cannot
         // mutate stored state behind the storage's back.
-        get: async (key) => (typeof key === 'string' ? { [key]: copy(store[key]) } : copy(store)),
+        get: async (keys) => {
+          if (keys == null) return copy(store);
+          const out = {};
+          for (const k of Array.isArray(keys) ? keys : [keys]) if (k in store) out[k] = copy(store[k]);
+          return out;
+        },
         set: async (obj) => { Object.assign(store, copy(obj)); },
       },
     },
@@ -296,11 +304,82 @@ describe('runBackup', () => {
     assert.equal(ctx.calls.filter(c => c.type === 'import').length, 1);
   });
 
-  it('backs up anyway when forced', async () => {
+  // Unchanged content is only skipped when the backup of it is still there: the
+  // fingerprint lives in local storage, which says nothing about the mail store.
+  it('writes again when the backup of that content was deleted by hand', async () => {
     const ctx = makeBackupContext({ accounts, existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }] });
     await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' });
-    const r = await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0', force: true });
+    ctx.folder.length = 0;   // deleted, Trash emptied, folder cleaned out
+    const r = await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' });
     assert.equal(r.status, 'written');
+    assert.equal(ctx.calls.filter(c => c.type === 'import').length, 2);
+  });
+
+  it('writes again when the whole backup folder is gone', async () => {
+    const existingFolders = [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }];
+    const ctx = makeBackupContext({ accounts, existingFolders });
+    await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' });
+    existingFolders.length = 0;
+    const r = await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' });
+    assert.equal(r.status, 'written');
+    assert.equal(ctx.calls.filter(c => c.type === 'createFolder').length, 1);
+  });
+
+  it('looks only at the chosen folder, never at backups in another account', async () => {
+    const existingFolders = [
+      { id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' },
+      { id: 'acct9://PFB', name: 'Polimath Filters Backups', accountId: 'acct9' },
+    ];
+    const ctx = makeBackupContext({ accounts, existingFolders });
+    // A backup sitting in another account's folder is not this backup.
+    ctx.folder.push({ id: 500, date: new Date(), author: 'Polimath Filters <backups@polimath-filters.invalid>', subject: 'elsewhere' });
+    // Pretend the fingerprint matches what was backed up into acct1 earlier.
+    const r = await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' });
+    assert.equal(r.status, 'written');
+  });
+
+  it('does not read older messages when the newest one is after the last backup', async () => {
+    const lastBackupAt = new Date(2026, 11, 12, 16, 0).getTime();
+    const ctx = makeBackupContext({
+      accounts,
+      existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }],
+      storage: { backupState: { lastHash: B.filtersHash({ filters, monitoredFolders: [] }), lastBackupAt } },
+      folderMessages: [
+        { id: 1, date: new Date(lastBackupAt - 1000), author: 'Polimath Filters <backups@polimath-filters.invalid>' },
+        { id: 2, date: new Date(lastBackupAt + 1000), author: 'Polimath Filters <backups@polimath-filters.invalid>' },
+      ],
+    });
+    const r = await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0', now: lastBackupAt + 2000 });
+    // The stored fingerprint says unchanged, and a backup exists that is newer
+    // than that last backup: skip without opening anything.
+    assert.equal(r.status, 'unchanged');
+    assert.equal(ctx.calls.filter(c => c.type === 'listAttachments').length, 0, 'nothing was read');
+  });
+
+  it('reads the newest backup\'s content only when its date cannot settle it', async () => {
+    // The newest backup is dated before the recorded last backup (clock skew, or
+    // mail restored from elsewhere), so its date proves nothing; the content it
+    // carries is fingerprinted and must match before anything is skipped.
+    const lastBackupAt = new Date(2026, 11, 12, 16, 0).getTime();
+    const hash = B.filtersHash({ filters, monitoredFolders: [] });
+    const json = { partName: '1.2', name: 'b.json', contentType: 'application/json' };
+    const ctx = makeBackupContext({
+      accounts,
+      existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }],
+      storage: { backupState: { lastHash: hash, lastBackupAt } },
+      folderMessages: [
+        { id: 1, date: new Date(lastBackupAt - 5000), author: 'Polimath Filters <backups@polimath-filters.invalid>' },
+      ],
+      attachments: { 1: [{ ...json, text: envelopeText({ filters }) }] },
+    });
+    // Our envelope says what it holds but not its fingerprint, so it cannot be
+    // trusted for this: the backup's own header names its content's hash.
+    const r = await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0', now: lastBackupAt + 1000 });
+    // It was read (the date could not settle it), and since our envelope carries
+    // no fingerprint header the content was not confirmed, so one is written.
+    // (The write's own rotation listing reads it again, which is fine.)
+    assert.ok(ctx.calls.some(c => c.type === 'listAttachments' && c.id === 1), 'the newest backup was read');
+    assert.equal(r.status, 'written', 'content could not be confirmed, so a backup is written');
   });
 
   it('records when the last backup was made', async () => {
@@ -346,6 +425,18 @@ describe('runBackup', () => {
     await ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0', now });
     const del = ctx.calls.find(c => c.type === 'delete');
     assert.deepEqual(del.ids, [2]);
+  });
+
+  // Two requests at once (the options page asking while the debounced check
+  // fires) must not both write the same content.
+  it('writes once when the same backup is requested twice at the same time', async () => {
+    const ctx = makeBackupContext({ accounts, existingFolders: [{ id: 'acct1://PFB', name: 'Polimath Filters Backups', accountId: 'acct1' }] });
+    const results = await Promise.all([
+      ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' }),
+      ctx.runBackup(filters, [], { accountId: 'acct1', extensionVersion: '3.4.0' }),
+    ]);
+    assert.deepEqual(Array.from(results, r => r.status).sort(), ['unchanged', 'written']);
+    assert.equal(ctx.calls.filter(c => c.type === 'import').length, 1);
   });
 
   it('fails clearly when the chosen account is gone', async () => {

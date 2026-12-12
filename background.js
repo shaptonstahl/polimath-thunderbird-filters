@@ -95,10 +95,11 @@ let backupTimer = null;
 
 function scheduleBackup(delay = BACKUP_DEBOUNCE_MS) {
   clearTimeout(backupTimer);
-  backupTimer = setTimeout(() => backupIfEnabled(), delay);
+  // A failure has already been recorded (and logged) by backupIfEnabled.
+  backupTimer = setTimeout(() => backupIfEnabled().catch(() => {}), delay);
 }
 
-async function backupIfEnabled({ onlyIfStale = false } = {}) {
+async function backupIfEnabled({ onlyIfStale = false, accountId } = {}) {
   const data = await messenger.storage.local.get(["backupSettings", "backupState", "filters", "monitoredFolders"]);
   const settings = data.backupSettings || {};
   const state = data.backupState || {};
@@ -107,14 +108,17 @@ async function backupIfEnabled({ onlyIfStale = false } = {}) {
   // An empty list would become the day's newest backup and rotate out the real ones.
   if (!(data.filters || []).length) return;
   try {
-    await runBackup(data.filters, data.monitoredFolders || [], {
-      accountId: settings.accountId,
+    return await runBackup(data.filters, data.monitoredFolders || [], {
+      // A request names the account its own dialog showed, so the page can pick
+      // one before it has been saved; otherwise use the saved one.
+      accountId: accountId || settings.accountId,
       extensionVersion: messenger.runtime.getManifest().version,
     });
   } catch (err) {
-    // runBackup records the error beside the last good backup; swallowing it
-    // here is what keeps a failure from surfacing as an unhandled rejection.
+    // runBackup records the error beside the last good backup; rethrowing lets
+    // the options page report the same failure instead of claiming success.
     console.error("Polimath Filters: backup failed", err);
+    throw err;
   }
 }
 
@@ -125,7 +129,9 @@ async function backupIfEnabled({ onlyIfStale = false } = {}) {
  * re-arms the alarm at every startup and with each new version.
  */
 function startBackupChecks() {
-  setInterval(() => backupIfEnabled({ onlyIfStale: true }), BACKUP_CHECK_MIN * 60 * 1000);
+  // Failures are recorded and logged; these checks have no page to tell.
+  const check = () => backupIfEnabled({ onlyIfStale: true }).catch(() => {});
+  setInterval(check, BACKUP_CHECK_MIN * 60 * 1000);
   try {
     messenger.alarms.create(BACKUP_ALARM, { delayInMinutes: BACKUP_CHECK_MIN, periodInMinutes: BACKUP_CHECK_MIN });
   } catch (err) {
@@ -137,7 +143,7 @@ try {
   messenger.alarms.onAlarm.addListener(alarm => {
     if (alarm.name !== BACKUP_ALARM) return;
     startBackupChecks();
-    backupIfEnabled({ onlyIfStale: true });
+    backupIfEnabled({ onlyIfStale: true }).catch(() => {});
   });
   messenger.runtime.onStartup.addListener(startBackupChecks);
 } catch (err) {
@@ -145,17 +151,16 @@ try {
 }
 
 // The options page may ask for a backup right away (after saving the settings,
-// or to try again after a failure). The answer is the reply to "was this a
-// quiet no?" rather than a guarantee: a backup that could not be written is
-// logged and recorded in backupState.lastError, which is what the page shows.
+// or to try again after a failure). The reply says how it went, so the page can
+// say the same thing: "written", "unchanged" (nothing new since the last backup,
+// so nothing was written) or, when the write failed, { ok: false, error } — the
+// error is also recorded in backupState.lastError.
 messenger.runtime.onMessage.addListener(message => {
-  if (message?.type === "polimath-filters/backup-now") {
-    return backupIfEnabled().then(() => true, () => false);
-  }
-  if (message?.type === "polimath-filters/ping") {
-    return Promise.resolve(true);
-  }
-  return undefined;
+  if (message?.type !== "polimath-filters/backup-now") return undefined;
+  return backupIfEnabled(message).then(
+    (result) => ({ ok: true, accountId: message.accountId, status: result?.status }),
+    (err) => ({ ok: false, accountId: message.accountId, error: err }),
+  );
 });
 
 function versionBefore(version, target) {
@@ -181,6 +186,6 @@ messenger.runtime.setUninstallURL("https://github.com/shaptonstahl/polimath-thun
 
 loadState()
   .catch(err => console.error("Polimath Filters: loading state failed", err))
-  .then(() => backupIfEnabled({ onlyIfStale: true }));
+  .then(() => backupIfEnabled({ onlyIfStale: true }).catch(() => {}));
 startBackupChecks();
 

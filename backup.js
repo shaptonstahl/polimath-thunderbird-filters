@@ -105,6 +105,8 @@ function buildBackupMessage(envelope, date, hash) {
     `Message-ID: <pfb.${date.getTime()}.${hash}@polimath-filters.invalid>`,
     "MIME-Version: 1.0",
     "X-Polimath-Filters-Backup: 1",
+    // The fingerprint of the content attached below, so the folder can confirm it.
+    `X-Polimath-Filters-Backup-Hash: ${hash}`,
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     "",
     `--${boundary}`,
@@ -177,6 +179,36 @@ async function listOwnBackups(folderId) {
     .map(m => ({ id: m.id, date: new Date(m.date).getTime() }));
 }
 
+/** The hash a backup message's header records for the content it carries. */
+function backupHeaderHash(text) {
+  const match = /^X-Polimath-Filters-Backup-Hash: (\S+)\r$/m.exec(text);
+  return match ? match[1] : null;
+}
+
+/**
+ * Is the backup of content `hash` still in `folderId`? Only the newest backup
+ * message there counts: the fingerprint lives in local storage and says nothing
+ * about the mail store, so a backup deleted by hand (or a folder cleaned out)
+ * would otherwise make every later backup look "unchanged". Its date settles it
+ * when the backup is newer than the last one recorded; otherwise its content
+ * has to be read, and the message's own header names the hash of that content.
+ */
+async function backupStillPresent(folderId, hash, { lastBackupAt, lastMessageId } = {}) {
+  const newest = (await listOwnBackups(folderId)).sort((a, b) => b.date - a.date)[0];
+  if (!newest) return false;
+  if (newest.id === lastMessageId) return true;
+  if (newest.date > (lastBackupAt || 0)) return true;
+  try {
+    const attachments = await messenger.messages.listAttachments(newest.id);
+    const att = attachments.find(a => /\.json$/i.test(a.name || "") || a.contentType === "application/json");
+    if (!att) return false;
+    const text = await (await messenger.messages.getAttachmentFile(newest.id, att.partName)).text();
+    return backupHeaderHash(text) === hash;
+  } catch {
+    return false;
+  }
+}
+
 /** Read and validate the backup in one message. */
 async function readBackup(messageId) {
   const attachments = await messenger.messages.listAttachments(messageId);
@@ -209,17 +241,35 @@ async function classifyFolderMessages(folderId, limit = 200) {
   return rows;
 }
 
+// Runs are taken in turn: the options page can ask while the debounced check is
+// already writing, and two runs would both see "changed" and write twice. A
+// backup is rare (a few times a day), so other content is rarely delayed.
+let backupChain = Promise.resolve();
+
 /**
  * Write a backup of `filters` and `monitoredFolders` to the backup folder of
- * `accountId`, then rotate. Skipped when the content matches the last backup
- * unless `force`. Returns { status: "written" | "unchanged", ... }.
+ * `accountId`, then rotate. Returns { status: "written" | "unchanged" }:
+ * "unchanged" when the content matches the last backup and that backup is still
+ * in the folder, in which case nothing is written (the caller tells the user).
  */
-async function runBackup(filters, monitoredFolders, { accountId, extensionVersion, now = Date.now(), force = false }) {
+function runBackup(filters, monitoredFolders, options) {
+  const run = backupChain.then(() => writeBackup(filters, monitoredFolders, options));
+  backupChain = run.then(() => {}, () => {});
+  return run;
+}
+
+async function writeBackup(filters, monitoredFolders, { accountId, extensionVersion, now = Date.now() }) {
   const { backupState = {} } = await messenger.storage.local.get("backupState");
   const hash = filtersHash({ filters, monitoredFolders });
-  if (!force && backupState.lastHash === hash) return { status: "unchanged" };
 
   try {
+    // "Same content" is only a reason to skip when the backup of it is still
+    // there: the fingerprint lives in local storage, not in the mail folder.
+    if (backupState.lastHash === hash) {
+      const folder = (await messenger.folders.query({ accountId, name: BACKUP_FOLDER_NAME }))[0];
+      if (folder && await backupStillPresent(folder.id, hash, backupState)) return { status: "unchanged" };
+    }
+
     // Everything from here on can fail — the account is gone, the mail server is
     // offline, the folder cannot be created — and a backup that stops half way
     // must not count as the latest one: that would stop every later attempt
@@ -238,7 +288,7 @@ async function runBackup(filters, monitoredFolders, { accountId, extensionVersio
     };
     const raw = buildBackupMessage(envelope, date, hash);
     const file = new File([raw], `polimath-filters-backup-${localDateStamp(date)}.eml`, { type: "message/rfc822" });
-    await messenger.messages.import(file, folder.id, { read: true });
+    const imported = await messenger.messages.import(file, folder.id, { read: true });
 
     // Before rotating: retention runs over every backup in the folder, so a
     // message that does not read as a valid backup (still being indexed, text
@@ -250,8 +300,10 @@ async function runBackup(filters, monitoredFolders, { accountId, extensionVersio
     const { remove } = backupRetention(backups, now);
     if (remove.length) await messenger.messages.delete(remove);
 
-    await messenger.storage.local.set({ backupState: { lastHash: hash, lastBackupAt: now, lastError: null } });
-    return { status: "written", folderId: folder.id, removed: remove.length };
+    // lastMessageId lets the next run confirm this backup by its identity, no
+    // matter which of the folder's views names more than one backup.
+    await messenger.storage.local.set({ backupState: { lastHash: hash, lastBackupAt: now, lastMessageId: imported?.id, lastError: null } });
+    return { status: "written", hash, folderId: folder.id, removed: remove.length };
   } catch (err) {
     const message = String((err && err.message) || err);
     try {

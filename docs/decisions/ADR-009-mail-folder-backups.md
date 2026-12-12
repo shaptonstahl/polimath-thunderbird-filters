@@ -24,6 +24,11 @@ write and read: `messages.import` places a file as a message in any folder, loca
   the background to back up at once.
 - A failed attempt records only the error: `lastHash`/`lastBackupAt` keep the last good backup,
   so the next check retries instead of skipping it as unchanged.
+- "Back up now" does not force a duplicate: unchanged content returns `{ status: "unchanged" }`
+  and the options page says nothing new was written — but only after the newest backup in the
+  chosen folder is confirmed present. Its date settles that when the backup is newer than the
+  recorded one (or is the one just written); otherwise the message is read and its
+  `X-Polimath-Filters-Backup-Hash` header must match. Other folders are never consulted.
 - Rotation: newest per day for 30 days, then newest per month forever. Only header-marked messages
   in the backup folder that read as valid backups are ever deleted.
 - Restore: automatic offer when storage is empty and the well-known folder exists; manual restore

@@ -200,7 +200,12 @@ usually goes to Trash first (on Gmail it does).
 
 The daily check also runs when Thunderbird wakes after the computer was asleep,
 and a failed attempt is never recorded as a backup: the next check tries again
-and **Backups…** shows what went wrong.
+and **Backups…** shows what went wrong. **Back up now** writes a backup only
+when something changed; when nothing has, it says so instead of adding a
+duplicate, and the date of the last backup stays as it was. It still writes one
+if the backup of that content has gone from the folder (deleted, or the folder
+cleaned out), since the "nothing changed" record lives with the add-on, not with
+the backups.
 
 **Restore from mail…** opens any folder and lists its messages: backups can be
 selected, and anything else is shown with the reason it can't be used. A
@@ -432,6 +437,7 @@ test/
   filter-engine.test.js  Node.js unit tests for filter-engine.js
   backup.test.js         Node.js unit tests for backup.js
   background.test.js     Node.js unit tests for the backup scheduling in background.js
+  backup-options.test.js Node.js unit tests for the backup wiring in options.js
 docs/
   architecture.md        Runtime architecture + new-mail main loop
   data-model.md          Storage model and move-graph cycle detection
